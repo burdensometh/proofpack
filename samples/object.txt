@@ -1,0 +1,8 @@
+ProofPack sample object
+=======================
+
+This fixture is intentionally ordinary local text. The sample generator repeats it to
+cross exact and short-tail chunk boundaries, publishes both v1 and v2 material, and asks
+for two adjacent unaligned ranges. The generated roots differ because the formats bind
+tree positions differently, while each proof continues to verify under its own version.
+

@@ -1,0 +1,20 @@
+[package]
+name = "proofpack"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Immutable object range reads with independently verifiable Merkle proofs"
+
+[lib]
+name = "proofpack"
+path = "src/lib.rs"
+
+[[bin]]
+name = "proofpack"
+path = "src/main.rs"
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
+
