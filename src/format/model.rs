@@ -245,7 +245,7 @@ impl Manifest {
     }
 }
 
-fn validate_chunk_size(chunk_size: u32) -> Result<()> {
+pub fn validate_chunk_size(chunk_size: u32) -> Result<()> {
     if !(MIN_CHUNK_SIZE..=MAX_CHUNK_SIZE).contains(&chunk_size) {
         return Err(Error::invalid(format!(
             "chunk size must be between {MIN_CHUNK_SIZE} and {MAX_CHUNK_SIZE}"

@@ -1,6 +1,7 @@
-use proofpack::format::{decode_proof, encode_proof, FormatVersion, ObjectId};
+use proofpack::format::{decode_proof, encode_proof, FormatVersion, ObjectId, DEFAULT_CHUNK_SIZE};
 use proofpack::proof::{merge_adjacent, verify_range_proof};
 use proofpack::service::{AuditSummary, ObjectSummary, RangeSummary};
+use proofpack::store::PublishFault;
 use proofpack::{Engine, Error, Repository, Result};
 use std::env;
 use std::fs;
@@ -20,6 +21,7 @@ fn run(args: Vec<String>) -> Result<()> {
     match command {
         "init" => command_init(&args[1..]),
         "publish" => command_publish(&args[1..]),
+        "publish-stream" | "stream-publish" | "stream" => command_publish_stream(&args[1..]),
         "range" => command_range(&args[1..]),
         "verify" => command_verify(&args[1..]),
         "merge" => command_merge(&args[1..]),
@@ -73,6 +75,103 @@ fn command_publish(args: &[String]) -> Result<()> {
         ObjectSummary::from(&receipt).render()
     );
     Ok(())
+}
+
+fn command_publish_stream(args: &[String]) -> Result<()> {
+    let mut positionals: Vec<&str> = Vec::new();
+    let mut fault = PublishFault::None;
+    let mut arguments = args.iter();
+    while let Some(argument) = arguments.next() {
+        if let Some(spec) = argument.strip_prefix("--fault=") {
+            fault = parse_fault_spec(spec)?;
+        } else if argument == "--fault" {
+            let spec = arguments
+                .next()
+                .ok_or_else(|| Error::invalid("--fault requires a spec value"))?;
+            fault = parse_fault_spec(spec)?;
+        } else {
+            positionals.push(argument.as_str());
+        }
+    }
+    if !(1..=5).contains(&positionals.len()) {
+        return Err(Error::invalid(
+            "usage: proofpack publish-stream REPOSITORY FILE|- [CHUNK_SIZE] [v1|v2] [REQUEST_ID] \
+             [--fault after-chunk=N|before-manifest-rename]",
+        ));
+    }
+    let repository = Repository::open(positionals[0])?;
+    let source = positionals[1];
+    let chunk_size = if let Some(value) = positionals.get(2) {
+        parse(value, "chunk size")?
+    } else {
+        DEFAULT_CHUNK_SIZE
+    };
+    let version = match positionals.get(3).copied().unwrap_or("v2") {
+        "v1" | "1" => FormatVersion::V1,
+        "v2" | "2" => FormatVersion::V2,
+        value => return Err(Error::invalid(format!("unknown format version {value:?}"))),
+    };
+    let request_id = match positionals.get(4) {
+        Some(request_id) => (*request_id).to_owned(),
+        None if source == "-" => "publish-stream-stdin".to_owned(),
+        None => {
+            let name = std::path::Path::new(source)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("object");
+            format!("publish-stream-{name}")
+        }
+    };
+
+    // Stream the source in fixed blocks instead of reading the whole file into
+    // memory.  `-` selects standard input, which is the canonical
+    // non-rewindable stream.
+    let receipt = if source == "-" {
+        let stdin = std::io::stdin();
+        Engine::new(repository).publish_stream_with_fault(
+            &request_id,
+            stdin.lock(),
+            chunk_size,
+            version,
+            fault,
+        )?
+    } else {
+        let file =
+            fs::File::open(source).map_err(|source_error| Error::io(source, source_error))?;
+        Engine::new(repository).publish_stream_with_fault(
+            &request_id,
+            file,
+            chunk_size,
+            version,
+            fault,
+        )?
+    };
+    println!(
+        "request_id={} {}",
+        receipt.request_id,
+        ObjectSummary::from(&receipt).render()
+    );
+    Ok(())
+}
+
+fn parse_fault_spec(spec: &str) -> Result<PublishFault> {
+    match spec {
+        "none" => Ok(PublishFault::None),
+        "before-manifest-rename" => Ok(PublishFault::BeforeManifestRename),
+        other => {
+            if let Some(boundary) = other.strip_prefix("after-chunk=") {
+                let boundary: usize = boundary
+                    .parse()
+                    .map_err(|_| Error::invalid(format!("invalid fault boundary {boundary:?}")))?;
+                if boundary == 0 {
+                    return Err(Error::invalid("fault boundary must be at least 1"));
+                }
+                Ok(PublishFault::AfterChunk(boundary))
+            } else {
+                Err(Error::invalid(format!("unknown fault spec {other:?}")))
+            }
+        }
+    }
 }
 
 fn command_range(args: &[String]) -> Result<()> {
@@ -267,6 +366,6 @@ fn default_request_id(path: &str, bytes: &[u8]) -> String {
 
 fn usage<T>() -> Result<T> {
     Err(Error::invalid(
-        "commands: init, publish, range, verify, merge, audit, list, demo; run `proofpack help` for this summary",
+        "commands: init, publish, publish-stream, range, verify, merge, audit, list, demo; run `proofpack help` for this summary",
     ))
 }

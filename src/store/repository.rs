@@ -1,7 +1,7 @@
 use super::{Layout, PublishFault, PublishOutcome};
 use crate::digest::Digest;
 use crate::error::{Error, ErrorKind, IoResultExt, Result};
-use crate::format::{decode_manifest, encode_manifest, Manifest, ObjectId};
+use crate::format::{decode_manifest, encode_manifest, FormatVersion, Manifest, ObjectId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -121,6 +121,42 @@ impl Repository {
                 ));
             }
         }
+        let already_published = self.install_manifest_with_fault(manifest, fault)?;
+        Ok(PublishOutcome {
+            object,
+            chunks_written: written,
+            chunks_reused: reused,
+            already_published,
+        })
+    }
+
+    /// Atomically install a fully built manifest after every referenced chunk
+    /// has been durably synchronized.  This is the commit step shared by the
+    /// all-at-once [`Repository::publish_with_fault`] path and the bounded
+    /// streaming publisher, which writes blocks one at a time.
+    ///
+    /// Returns `true` when an identical manifest was already installed (a
+    /// retry after the manifest rename but before the receipt write, or a
+    /// concurrent publisher), and `false` when this call performed the rename.
+    pub fn install_manifest_with_fault(
+        &self,
+        manifest: &Manifest,
+        fault: PublishFault,
+    ) -> Result<bool> {
+        manifest.validate()?;
+        let object = manifest.id();
+        let manifest_path = self.layout.manifest_path(object);
+        if manifest_path.exists() {
+            let existing = self.load_manifest(object)?;
+            if existing == *manifest {
+                return Ok(true);
+            }
+            return Err(Error::at(
+                ErrorKind::AlreadyExists,
+                manifest_path,
+                "object identity already has a different manifest",
+            ));
+        }
         let object_dir = self.layout.object_dir(object);
         fs::create_dir_all(&object_dir).at(&object_dir)?;
         let encoded = encode_manifest(manifest)?;
@@ -146,19 +182,19 @@ impl Repository {
                         "concurrent publisher installed a different manifest",
                     ));
                 }
+                return Ok(true);
             }
             Err(source) => return Err(Error::io(&manifest_path, source)),
         }
         sync_directory(&object_dir)?;
-        Ok(PublishOutcome {
-            object,
-            chunks_written: written,
-            chunks_reused: reused,
-            already_published: false,
-        })
+        Ok(false)
     }
 
-    fn ensure_chunk(&self, digest: Digest, bytes: &[u8]) -> Result<bool> {
+    /// Durably store one fixed block under its content digest.  An existing
+    /// chunk is read back and verified before it is counted as reused.
+    /// Returns `true` for a reused verified chunk and `false` for a newly
+    /// published chunk file.
+    pub(crate) fn ensure_chunk(&self, digest: Digest, bytes: &[u8]) -> Result<bool> {
         let path = self.layout.chunk_path(digest);
         if path.exists() {
             let existing = fs::read(&path).at(&path)?;
@@ -382,6 +418,35 @@ impl Repository {
             ));
         }
         Ok(Some(object_text.parse()?))
+    }
+
+    /// Bounded-memory streaming publication from any [`Read`] source.  This is
+    /// a thin delegate to [`crate::service::Engine::publish_stream`]; the
+    /// contract (fixed-block writes, incremental root, manifest and receipt
+    /// only after clean EOF, reuse of verified chunks on retry) is documented
+    /// there.
+    pub fn publish_stream<R: Read>(
+        &self,
+        request_id: &str,
+        input: R,
+        chunk_size: u32,
+        version: FormatVersion,
+    ) -> Result<crate::service::PublishReceipt> {
+        crate::service::Engine::new(self.clone())
+            .publish_stream(request_id, input, chunk_size, version)
+    }
+
+    /// Fault-injecting variant of [`Repository::publish_stream`].
+    pub fn publish_stream_with_fault<R: Read>(
+        &self,
+        request_id: &str,
+        input: R,
+        chunk_size: u32,
+        version: FormatVersion,
+        fault: PublishFault,
+    ) -> Result<crate::service::PublishReceipt> {
+        crate::service::Engine::new(self.clone())
+            .publish_stream_with_fault(request_id, input, chunk_size, version, fault)
     }
 }
 

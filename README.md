@@ -25,6 +25,20 @@ cmp range.bin verified.bin
 
 `publish` prints the full object identity. It includes format version, root, object length and chunk size; callers must preserve the full value rather than treating the root digest alone as a format description.
 
+## Streaming publication
+
+For objects whose bytes arrive from a non-rewindable long stream (a pipe, socket or slow feed) and must not be assembled whole in memory, use the streaming entry instead of reading the file first:
+
+```sh
+proofpack init /tmp/proofpack-repo
+proofpack publish-stream /tmp/proofpack-repo ./object.bin 65536 v2 upload-stream-001
+cat ./object.bin | proofpack publish-stream /tmp/proofpack-repo - 65536 v2 upload-stream-001
+```
+
+The library equivalent is `Engine::publish_stream(request_id, reader, chunk_size, version)` (with `publish_stream_with_fault` for the deterministic seams), where `reader: impl std::io::Read`; `proofpack::publish_stream(&repository, ...)` and `Repository::publish_stream(...)` are free-function/repository delegates. The publisher keeps only one fixed chunk-sized block plus the compact Merkle frontier and the manifest's per-chunk records: it reads a block, hashes and durably stores it through the same temp-file-plus-fsync-rename path as `publish`, and appends the block's leaf digest to a `RootAccumulator`. At clean EOF the counted length and accumulated root become a manifest, and `Manifest::validate` rebuilds the canonical tree to prove the incremental root agrees. Only then are the manifest rename and the request receipt issued.
+
+A mid-stream read error, an injected interruption or a process restart therefore leaves no listable object and no receipt — only unpublished content-addressed blocks. A retry supplies a fresh stream over the same source; every durable block is read back, checksum-verified and counted as `reused`, so recovery rewrites nothing. The streamed identity is identical to the `publish_bytes` entry for empty input (one zero-length logical chunk), a short final tail and an input whose length is an exact multiple of the chunk size. The CLI exposes the same interruption seams with `--fault=after-chunk=N` and `--fault=before-manifest-rename`; `tests/agent_streaming_contract.rs` pins the identity, bounded-buffer, recovery and CLI contracts.
+
 To combine byte-adjacent responses:
 
 ```sh
@@ -51,4 +65,4 @@ The manifest and proof formats are canonical UTF-8 envelopes with SHA-256 checks
 
 ## Controlled failures
 
-`Repository::publish_with_fault` exposes deterministic interruptions after a selected chunk or before the manifest rename. These hooks are regular local test seams: they never contain hidden answers, network access or host control. The product tests show that no interrupted attempt becomes listable, already durable chunks are reusable, and a successful retry yields the same immutable identity.
+`Repository::publish_with_fault` exposes deterministic interruptions after a selected chunk or before the manifest rename. These hooks are regular local test seams: they never contain hidden answers, network access or host control. The product tests show that no interrupted attempt becomes listable, already durable chunks are reusable, and a successful retry yields the same immutable identity. The streaming publisher exposes the same two seams through `Engine::publish_stream_with_fault` and the `publish-stream --fault=...` flag; real stream read errors follow the same no-visible-object rule, and the restart test reopens the repository between the failed attempt and the retry.
