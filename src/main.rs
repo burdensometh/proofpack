@@ -1,7 +1,9 @@
 use proofpack::format::{decode_proof, encode_proof, FormatVersion, ObjectId};
 use proofpack::proof::{merge_adjacent, verify_range_proof};
 use proofpack::service::{AuditSummary, ObjectSummary, RangeSummary};
-use proofpack::{Engine, Error, Repository, Result};
+use proofpack::{
+    decode_diff, encode_diff, verify_diff, DiffStatus, Engine, Error, Repository, Result,
+};
 use std::env;
 use std::fs;
 use std::path::PathBuf;
@@ -24,6 +26,8 @@ fn run(args: Vec<String>) -> Result<()> {
         "verify" => command_verify(&args[1..]),
         "merge" => command_merge(&args[1..]),
         "audit" => command_audit(&args[1..]),
+        "diff" => command_diff(&args[1..]),
+        "diff-verify" => command_diff_verify(&args[1..]),
         "list" => command_list(&args[1..]),
         "demo" => command_demo(&args[1..]),
         "help" | "--help" | "-h" => usage(),
@@ -179,6 +183,129 @@ fn command_audit(args: &[String]) -> Result<()> {
     }
 }
 
+fn command_diff(args: &[String]) -> Result<()> {
+    if args.len() != 5 && args.len() != 4 {
+        return Err(Error::invalid(
+            "usage: proofpack diff LEFT_REPOSITORY LEFT_OBJECT RIGHT_REPOSITORY RIGHT_OBJECT DIFF_OUT \
+             (RIGHT_REPOSITORY may be omitted when both objects are in one repository)",
+        ));
+    }
+    let (left_repo, left_id, right_repo, right_id, out_path) = if args.len() == 5 {
+        (
+            args[0].as_str(),
+            args[1].as_str(),
+            args[2].as_str(),
+            args[3].as_str(),
+            args[4].as_str(),
+        )
+    } else {
+        (
+            args[0].as_str(),
+            args[1].as_str(),
+            args[0].as_str(),
+            args[2].as_str(),
+            args[3].as_str(),
+        )
+    };
+    let left_repository = Repository::open(left_repo)?;
+    let right_repository = Repository::open(right_repo)?;
+    let left: ObjectId = left_id.parse()?;
+    let right: ObjectId = right_id.parse()?;
+    let envelope =
+        Engine::new(left_repository).diff_objects_against(left, &right_repository, right)?;
+    let verified = verify_diff(&envelope)?;
+    fs::write(out_path, encode_diff(&envelope)?).map_err(|source| Error::io(out_path, source))?;
+    render_diff(&verified, out_path);
+    Ok(())
+}
+
+fn command_diff_verify(args: &[String]) -> Result<()> {
+    if args.len() != 1 {
+        return Err(Error::invalid("usage: proofpack diff-verify DIFF_FILE"));
+    }
+    let bytes = fs::read(&args[0]).map_err(|source| Error::io(&args[0], source))?;
+    let envelope = decode_diff(&bytes)?;
+    let verified = verify_diff(&envelope)?;
+    render_diff(&verified, &args[0]);
+    Ok(())
+}
+
+fn render_diff(verified: &proofpack::VerifiedDiff, out_path: &str) {
+    let envelope = &verified.envelope;
+    let chunk_size = envelope.left_object.chunk_size as u64;
+    println!(
+        "left={} right={} diff={}",
+        envelope.left_object, envelope.right_object, out_path
+    );
+    println!(
+        "left_leaves={} right_leaves={} segments={}",
+        envelope.left_leaves,
+        envelope.right_leaves,
+        verified.segments.len()
+    );
+    for segment in &verified.segments {
+        let span = segment.byte_span(
+            chunk_size,
+            envelope.left_object.object_len,
+            envelope.right_object.object_len,
+        );
+        let side_note = match segment.status {
+            DiffStatus::Added => format!("bytes=[{},{})", span.start, span.right_end),
+            DiffStatus::Removed => format!("bytes=[{},{})", span.start, span.left_end),
+            DiffStatus::Unknown => format!(
+                "left_bytes={} right_bytes={}",
+                segment
+                    .left
+                    .as_ref()
+                    .map(|_| format!("[{},{})", span.start, span.left_end))
+                    .unwrap_or_else(|| "none".into()),
+                segment
+                    .right
+                    .as_ref()
+                    .map(|_| format!("[{},{})", span.start, span.right_end))
+                    .unwrap_or_else(|| "none".into())
+            ),
+            _ => format!(
+                "left_bytes=[{},{}) right_bytes=[{},{})",
+                span.start, span.left_end, span.start, span.right_end
+            ),
+        };
+        let digest_note = match (segment.left.as_ref(), segment.right.as_ref()) {
+            (Some(left), Some(right)) => format!("digests={}/{}", left.digest, right.digest),
+            (Some(left), None) => format!("left_digest={}", left.digest),
+            (None, Some(right)) => format!("right_digest={}", right.digest),
+            (None, None) => "digests=none".into(),
+        };
+        println!(
+            "status={} leaves=[{},{}) {} {}",
+            segment.status.code(),
+            segment.leaf_start,
+            segment.leaf_end,
+            side_note,
+            digest_note
+        );
+    }
+    let counts = verified.counts();
+    let summary = [
+        DiffStatus::Unchanged,
+        DiffStatus::Changed,
+        DiffStatus::Added,
+        DiffStatus::Removed,
+        DiffStatus::Unknown,
+    ]
+    .into_iter()
+    .map(|status| {
+        format!(
+            "{}={}",
+            status.code(),
+            counts.get(&status).copied().unwrap_or(0)
+        )
+    })
+    .collect::<Vec<_>>()
+    .join(" ");
+    println!("summary {summary}");
+}
+
 fn command_list(args: &[String]) -> Result<()> {
     if args.len() != 1 {
         return Err(Error::invalid("usage: proofpack list REPOSITORY"));
@@ -267,6 +394,6 @@ fn default_request_id(path: &str, bytes: &[u8]) -> String {
 
 fn usage<T>() -> Result<T> {
     Err(Error::invalid(
-        "commands: init, publish, range, verify, merge, audit, list, demo; run `proofpack help` for this summary",
+        "commands: init, publish, range, verify, merge, audit, diff, diff-verify, list, demo; run `proofpack help` for this summary",
     ))
 }

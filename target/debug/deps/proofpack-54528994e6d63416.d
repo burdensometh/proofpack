@@ -1,0 +1,43 @@
+/workspace/96-proofpack-X01/target/debug/deps/proofpack-54528994e6d63416.d: src/lib.rs src/diff/mod.rs src/diff/anchor.rs src/diff/build.rs src/diff/codec.rs src/diff/model.rs src/diff/verify.rs src/digest.rs src/error.rs src/format/mod.rs src/format/codec.rs src/format/model.rs src/format/proof_codec.rs src/mirror/mod.rs src/mirror/audit.rs src/proof/mod.rs src/proof/build.rs src/proof/coverage.rs src/proof/merge.rs src/proof/model.rs src/proof/verify.rs src/read/mod.rs src/read/plan.rs src/read/reader.rs src/service/mod.rs src/service/engine.rs src/service/ops.rs src/store/mod.rs src/store/inventory.rs src/store/layout.rs src/store/publication.rs src/store/repository.rs src/tree/mod.rs src/tree/accumulator.rs src/tree/hash.rs src/tree/shape.rs src/tree/tree.rs
+
+/workspace/96-proofpack-X01/target/debug/deps/libproofpack-54528994e6d63416.rlib: src/lib.rs src/diff/mod.rs src/diff/anchor.rs src/diff/build.rs src/diff/codec.rs src/diff/model.rs src/diff/verify.rs src/digest.rs src/error.rs src/format/mod.rs src/format/codec.rs src/format/model.rs src/format/proof_codec.rs src/mirror/mod.rs src/mirror/audit.rs src/proof/mod.rs src/proof/build.rs src/proof/coverage.rs src/proof/merge.rs src/proof/model.rs src/proof/verify.rs src/read/mod.rs src/read/plan.rs src/read/reader.rs src/service/mod.rs src/service/engine.rs src/service/ops.rs src/store/mod.rs src/store/inventory.rs src/store/layout.rs src/store/publication.rs src/store/repository.rs src/tree/mod.rs src/tree/accumulator.rs src/tree/hash.rs src/tree/shape.rs src/tree/tree.rs
+
+/workspace/96-proofpack-X01/target/debug/deps/libproofpack-54528994e6d63416.rmeta: src/lib.rs src/diff/mod.rs src/diff/anchor.rs src/diff/build.rs src/diff/codec.rs src/diff/model.rs src/diff/verify.rs src/digest.rs src/error.rs src/format/mod.rs src/format/codec.rs src/format/model.rs src/format/proof_codec.rs src/mirror/mod.rs src/mirror/audit.rs src/proof/mod.rs src/proof/build.rs src/proof/coverage.rs src/proof/merge.rs src/proof/model.rs src/proof/verify.rs src/read/mod.rs src/read/plan.rs src/read/reader.rs src/service/mod.rs src/service/engine.rs src/service/ops.rs src/store/mod.rs src/store/inventory.rs src/store/layout.rs src/store/publication.rs src/store/repository.rs src/tree/mod.rs src/tree/accumulator.rs src/tree/hash.rs src/tree/shape.rs src/tree/tree.rs
+
+src/lib.rs:
+src/diff/mod.rs:
+src/diff/anchor.rs:
+src/diff/build.rs:
+src/diff/codec.rs:
+src/diff/model.rs:
+src/diff/verify.rs:
+src/digest.rs:
+src/error.rs:
+src/format/mod.rs:
+src/format/codec.rs:
+src/format/model.rs:
+src/format/proof_codec.rs:
+src/mirror/mod.rs:
+src/mirror/audit.rs:
+src/proof/mod.rs:
+src/proof/build.rs:
+src/proof/coverage.rs:
+src/proof/merge.rs:
+src/proof/model.rs:
+src/proof/verify.rs:
+src/read/mod.rs:
+src/read/plan.rs:
+src/read/reader.rs:
+src/service/mod.rs:
+src/service/engine.rs:
+src/service/ops.rs:
+src/store/mod.rs:
+src/store/inventory.rs:
+src/store/layout.rs:
+src/store/publication.rs:
+src/store/repository.rs:
+src/tree/mod.rs:
+src/tree/accumulator.rs:
+src/tree/hash.rs:
+src/tree/shape.rs:
+src/tree/tree.rs:

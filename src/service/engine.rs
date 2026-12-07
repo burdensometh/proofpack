@@ -1,8 +1,10 @@
+use crate::diff::{plan_diff, DiffEnvelope};
 use crate::error::{Error, ErrorKind, Result};
 use crate::format::{FormatVersion, Manifest, ObjectId};
 use crate::mirror::{AuditReport, Auditor};
 use crate::read::{RangeReader, RangeRequest, RangeResponse};
 use crate::store::{PublishFault, Repository};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublishReceipt {
@@ -141,6 +143,42 @@ impl Engine {
     pub fn audit_mirror(&self, object: ObjectId, mirror: &Repository) -> Result<AuditReport> {
         Auditor::new(&self.repository).audit(object, mirror)
     }
+
+    /// Compare two object versions held in this repository.
+    pub fn diff_objects(&self, left: ObjectId, right: ObjectId) -> Result<DiffEnvelope> {
+        self.diff_objects_against(left, &self.repository, right)
+    }
+
+    /// Compare two object versions that may live in different repositories
+    /// (for example the previous primary copy and the new one).  Chunk bytes
+    /// that are missing locally degrade the affected tiles to `unknown`
+    /// instead of aborting the comparison; manifest digests and Merkle
+    /// witnesses are always available through the manifests themselves.
+    pub fn diff_objects_against(
+        &self,
+        left: ObjectId,
+        right_repository: &Repository,
+        right: ObjectId,
+    ) -> Result<DiffEnvelope> {
+        let left_manifest = self.repository.load_manifest(left)?;
+        let right_manifest = right_repository.load_manifest(right)?;
+        let left_bytes = available_chunks(&self.repository, &left_manifest);
+        let right_bytes = available_chunks(right_repository, &right_manifest);
+        plan_diff(&left_manifest, &right_manifest, &left_bytes, &right_bytes)
+    }
+}
+
+/// Loads every locally available chunk for a manifest.  Missing or corrupt
+/// chunk files are omitted rather than fatal: the diff planner turns positions
+/// that depend on them into `unknown` tiles.
+fn available_chunks(repository: &Repository, manifest: &Manifest) -> BTreeMap<u64, Vec<u8>> {
+    let mut available = BTreeMap::new();
+    for record in &manifest.chunks {
+        if let Ok(bytes) = repository.read_chunk(manifest, record.index) {
+            available.insert(record.index, bytes);
+        }
+    }
+    available
 }
 
 pub fn split_chunks(bytes: &[u8], chunk_size: u32) -> Result<Vec<Vec<u8>>> {

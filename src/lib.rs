@@ -3,6 +3,7 @@
 //! repository implementation: a response carries enough version and shape information
 //! to reconstruct the trusted root from the returned chunks.
 
+pub mod diff;
 pub mod digest;
 pub mod error;
 pub mod format;
@@ -13,6 +14,9 @@ pub mod service;
 pub mod store;
 pub mod tree;
 
+pub use diff::{
+    decode_diff, encode_diff, plan_diff, verify_diff, DiffEnvelope, DiffStatus, Side, VerifiedDiff,
+};
 pub use digest::Digest;
 pub use error::{Error, ErrorKind, Result};
 pub use format::{ChunkRecord, FormatVersion, Manifest, ObjectId, ProofEnvelope};

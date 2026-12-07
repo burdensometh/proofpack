@@ -40,6 +40,27 @@ proofpack audit /tmp/primary /tmp/mirror OBJECT_ID
 
 The audit reports missing manifests, malformed manifests, missing chunk files, corrupt chunk bytes and rebuilt-root disagreement separately. It does not repair the replica or hide a primary failure behind a mirror read; the optional fallback API labels the actual source and verifies the returned proof before success.
 
+## Verifiable range diff between object versions
+
+When a distributor replaces a primary replica, two object versions can be compared by logical range without downloading either full object.  Both complete roots are pinned in the diff envelope, unchanged spans are skipped through Merkle witnesses, tail growth and shrinkage are reported separately, and any span whose bytes cannot be anchored is honestly labelled `unknown` rather than guessed.
+
+```sh
+# Objects may live in one repository or in two different repositories.
+proofpack diff /tmp/primary OLD_OBJECT_ID /tmp/primary NEW_OBJECT_ID change.diff
+proofpack diff-verify change.diff
+```
+
+The envelope embeds both full object identities (format version, root, object length and chunk size).  The independent verifier reconstructs each side's pinned root from the carried node digests and frontier witnesses, so it never opens a repository.  Its rules are deliberately conservative:
+
+- A node counts as equal only at the **same `(level, index)` position covering the same leaf span**.  An identical digest appearing at a different position is never treated as the same range; under v2 the leaf digest additionally binds the position and byte length.
+- An equal internal node becomes one `unchanged` tile carrying only the node digest plus witnesses, so the bytes underneath are not fetched.
+- Leaves present on only one side are emitted as separate `added` / `removed` tiles past the shared leaf prefix.
+- A shared leaf whose chunk bytes are missing on either side is `unknown`, with whichever one-sided evidence still anchors; a tail leaf missing on its only owning side is a zero-anchor `unknown`.  The verifier rejects any `changed`/`unchanged` claim that the anchored evidence does not support, and rejects a tampered envelope through its SHA-256 checksum and root reconstruction.
+- The tiles always partition the union of both leaf ranges without gaps or overlaps, so the consumer can prove every logical position was accounted for.
+
+The library entry points are `Engine::diff_objects` / `Engine::diff_objects_against`, the pure planner `proofpack::plan_diff`, and the repository-free `proofpack::verify_diff` with the canonical `encode_diff` / `decode_diff` envelopes.
+
+
 ## Durable layout
 
 - `chunks/xx/<digest>.chunk` contains immutable content-addressed bytes.
