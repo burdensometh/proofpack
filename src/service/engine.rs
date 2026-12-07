@@ -2,6 +2,9 @@ use crate::error::{Error, ErrorKind, Result};
 use crate::format::{FormatVersion, Manifest, ObjectId};
 use crate::mirror::{AuditReport, Auditor};
 use crate::read::{RangeReader, RangeRequest, RangeResponse};
+use crate::recovery::{
+    RecoveryAuditReport, RecoveryAuditor, RecoveryPlan,
+};
 use crate::store::{PublishFault, Repository};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -140,6 +143,33 @@ impl Engine {
 
     pub fn audit_mirror(&self, object: ObjectId, mirror: &Repository) -> Result<AuditReport> {
         Auditor::new(&self.repository).audit(object, mirror)
+    }
+
+    /// Audit which byte ranges of an object version remain recoverable across
+    /// the named repositories.  The primary (this engine's repository) supplies
+    /// the authoritative manifest that fixes the complete object identity;
+    /// each additional entry is a `(name, repository)` replica whose chunks are
+    /// probed and verified against that identity.
+    pub fn recovery_audit(
+        &self,
+        object: ObjectId,
+        replicas: &[(String, Repository)],
+    ) -> Result<RecoveryAuditReport> {
+        RecoveryAuditor::new(self.repository.clone()).audit(object, replicas)
+    }
+
+    /// Build a read-back plan from a recovery report and validate it against
+    /// the live replica state, refusing any plan whose fingerprints are stale.
+    pub fn recovery_plan(
+        &self,
+        object: ObjectId,
+        replicas: &[(String, Repository)],
+    ) -> Result<(RecoveryAuditReport, RecoveryPlan)> {
+        let report = self.recovery_audit(object, replicas)?;
+        let manifest = self.repository.load_manifest(object)?;
+        let plan = RecoveryPlan::from_report(&manifest, &report)?;
+        plan.validate_against(&manifest, replicas)?;
+        Ok((report, plan))
     }
 }
 

@@ -16,6 +16,7 @@ pub enum ErrorKind {
     RootMismatch,
     RangeMismatch,
     PublicationInterrupted,
+    StalePlan,
     Io,
 }
 

@@ -1,6 +1,8 @@
 use proofpack::format::{decode_proof, encode_proof, FormatVersion, ObjectId};
 use proofpack::proof::{merge_adjacent, verify_range_proof};
-use proofpack::service::{AuditSummary, ObjectSummary, RangeSummary};
+use proofpack::service::{
+    AuditSummary, ObjectSummary, RangeSummary, RecoveryDetail, RecoverySummary,
+};
 use proofpack::{Engine, Error, Repository, Result};
 use std::env;
 use std::fs;
@@ -24,6 +26,7 @@ fn run(args: Vec<String>) -> Result<()> {
         "verify" => command_verify(&args[1..]),
         "merge" => command_merge(&args[1..]),
         "audit" => command_audit(&args[1..]),
+        "coverage" => command_coverage(&args[1..]),
         "list" => command_list(&args[1..]),
         "demo" => command_demo(&args[1..]),
         "help" | "--help" | "-h" => usage(),
@@ -179,6 +182,45 @@ fn command_audit(args: &[String]) -> Result<()> {
     }
 }
 
+fn command_coverage(args: &[String]) -> Result<()> {
+    if args.len() < 3 {
+        return Err(Error::invalid(
+            "usage: proofpack coverage PRIMARY_REPOSITORY OBJECT_ID NAME=REPOSITORY [NAME=REPOSITORY ...]",
+        ));
+    }
+    let primary = Repository::open(&args[0])?;
+    let object: ObjectId = args[1].parse()?;
+    let mut replicas = Vec::new();
+    for spec in &args[2..] {
+        let (name, path) = spec.split_once('=').ok_or_else(|| {
+            Error::invalid(format!("replica {spec:?} must be written NAME=REPOSITORY"))
+        })?;
+        if name.is_empty() {
+            return Err(Error::invalid(format!("replica {spec:?} has an empty name")));
+        }
+        replicas.push((name.to_string(), Repository::open(path)?));
+    }
+    let (report, plan) = Engine::new(primary).recovery_plan(object, &replicas)?;
+    println!("{}", RecoverySummary::from(&report).render());
+    for line in RecoveryDetail::render_segment_lines(&report) {
+        println!("{line}");
+    }
+    for line in RecoveryDetail::render_plan_lines(&plan) {
+        println!("{line}");
+    }
+    if report.fully_recoverable() {
+        Ok(())
+    } else {
+        Err(Error::new(
+            proofpack::ErrorKind::MissingChunk,
+            format!(
+                "object {object} has {} unrecoverable bytes",
+                report.missing_bytes()
+            ),
+        ))
+    }
+}
+
 fn command_list(args: &[String]) -> Result<()> {
     if args.len() != 1 {
         return Err(Error::invalid("usage: proofpack list REPOSITORY"));
@@ -267,6 +309,6 @@ fn default_request_id(path: &str, bytes: &[u8]) -> String {
 
 fn usage<T>() -> Result<T> {
     Err(Error::invalid(
-        "commands: init, publish, range, verify, merge, audit, list, demo; run `proofpack help` for this summary",
+        "commands: init, publish, range, verify, merge, audit, coverage, list, demo; run `proofpack help` for this summary",
     ))
 }

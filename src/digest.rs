@@ -22,6 +22,14 @@ impl Digest {
         Self(state.finalize())
     }
 
+    /// Begin an incremental hash.  Use [`DigestHasher::update`] to feed data
+    /// and [`DigestHasher::finalize`] to obtain the digest.
+    pub fn hasher() -> DigestHasher {
+        DigestHasher {
+            state: Sha256::new(),
+        }
+    }
+
     pub fn as_bytes(&self) -> &[u8; 32] {
         &self.0
     }
@@ -80,6 +88,28 @@ impl FromStr for Digest {
 
     fn from_str(s: &str) -> Result<Self> {
         Self::from_hex(s)
+    }
+}
+
+/// Incremental SHA-256 hasher returned by [`Digest::hasher`].
+pub struct DigestHasher {
+    state: Sha256,
+}
+
+impl std::fmt::Debug for DigestHasher {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DigestHasher").finish_non_exhaustive()
+    }
+}
+
+impl DigestHasher {
+    pub fn update(&mut self, bytes: &[u8]) -> &mut Self {
+        self.state.update(bytes);
+        self
+    }
+
+    pub fn finalize(self) -> Digest {
+        Digest(self.state.finalize())
     }
 }
 

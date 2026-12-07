@@ -9,6 +9,7 @@ pub mod format;
 pub mod mirror;
 pub mod proof;
 pub mod read;
+pub mod recovery;
 pub mod service;
 pub mod store;
 pub mod tree;
@@ -19,5 +20,9 @@ pub use format::{ChunkRecord, FormatVersion, Manifest, ObjectId, ProofEnvelope};
 pub use mirror::{AuditIssue, AuditIssueKind, AuditReport, Auditor};
 pub use proof::{ChunkEvidence, RangeProof, VerifiedRange, Witness};
 pub use read::{RangeReader, RangeRequest, RangeResponse};
+pub use recovery::{
+    PlannedChunk, RecoveryAuditReport, RecoveryAuditor, RecoveryClass, RecoveryPlan,
+    RecoveryPlanEntry, RecoverySegment, ReplicaAssessment, ReplicaChunkState, ReplicaFingerprint,
+};
 pub use service::{Engine, PublishReceipt};
 pub use store::Repository;

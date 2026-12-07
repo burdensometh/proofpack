@@ -40,6 +40,24 @@ proofpack audit /tmp/primary /tmp/mirror OBJECT_ID
 
 The audit reports missing manifests, malformed manifests, missing chunk files, corrupt chunk bytes and rebuilt-root disagreement separately. It does not repair the replica or hide a primary failure behind a mirror read; the optional fallback API labels the actual source and verifies the returned proof before success.
 
+### Cross-replica recoverability coverage
+
+Counting missing chunks across replicas hides a *combined* gap: two repositories can each miss a different chunk so that neither copy alone can rebuild an object even though the aggregate missing count looks small. The coverage audit instead evaluates every object version under one full identity and reports the minimum recoverable coverage per object version:
+
+```sh
+proofpack coverage PRIMARY OBJECT_ID NAME=REPOSITORY [NAME=REPOSITORY ...]
+```
+
+Each named repository is probed chunk by chunk against the primary's authoritative manifest (version, root, object length and chunk size — the complete identity, never the root digest alone). A chunk counts only when its stored bytes verify against that manifest's content and leaf digests, so healthy chunks from different repositories can be merged but never across different object versions. The report partitions the object into maximal byte ranges classified as:
+
+- `single-replica` — at least one named repository holds every chunk of the range on its own;
+- `cross-replica` — every chunk is healthy somewhere, but no single repository covers the whole range, so chunks must be combined across repositories under the same identity;
+- `missing` — at least one chunk of the range is unavailable in every repository.
+
+Per-chunk provenance names the healthy source repository (or repositories) for every chunk, and the summary reports `recoverable_bytes`, `missing_bytes` and the minimum recovered ratio. The command exits non-zero when any byte range is still missing.
+
+The same API (`Engine::recovery_audit` / `RecoveryAuditor`) returns a `RecoveryPlan` that pins a per-replica state fingerprint and one source assignment per chunk. `RecoveryPlan::validate_against` re-probes the repositories and `RecoveryPlan::execute` re-reads and verifies every assigned chunk before building a range proof from the authoritative leaf digests. If any replica's chunk state changes — deletion, corruption, or repair — the fingerprint no longer matches and both validation and execution fail with `ErrorKind::StalePlan`, so an outdated plan can never be presented as current proof. Partial proofs use only the planned chunks; missing chunks elsewhere in the object are never required.
+
 ## Durable layout
 
 - `chunks/xx/<digest>.chunk` contains immutable content-addressed bytes.
