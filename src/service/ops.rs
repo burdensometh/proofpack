@@ -1,6 +1,6 @@
 use crate::format::ObjectId;
 use crate::mirror::{AuditIssueKind, AuditReport};
-use crate::read::RangeResponse;
+use crate::read::{MultiRangeResponse, RangeResponse};
 use crate::service::PublishReceipt;
 use std::collections::BTreeMap;
 
@@ -67,6 +67,36 @@ impl RangeSummary {
             self.length,
             self.covered_chunks,
             self.witnesses
+        )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MultiRangeSummary {
+    pub object: ObjectId,
+    pub segments: usize,
+    pub requested_bytes: u64,
+    pub covered_chunks: usize,
+    pub witnesses: usize,
+}
+
+impl From<&MultiRangeResponse> for MultiRangeSummary {
+    fn from(response: &MultiRangeResponse) -> Self {
+        Self {
+            object: response.object,
+            segments: response.proof.segments.len(),
+            requested_bytes: response.proof.requested_bytes(),
+            covered_chunks: response.proof.chunks.len(),
+            witnesses: response.proof.witnesses.len(),
+        }
+    }
+}
+
+impl MultiRangeSummary {
+    pub fn render(&self) -> String {
+        format!(
+            "object={} multi_segments={} requested_bytes={} covered_chunks={} merged_witnesses={}",
+            self.object, self.segments, self.requested_bytes, self.covered_chunks, self.witnesses
         )
     }
 }

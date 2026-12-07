@@ -1,7 +1,7 @@
 use crate::error::{Error, ErrorKind, Result};
 use crate::format::{FormatVersion, Manifest, ObjectId};
 use crate::mirror::{AuditReport, Auditor};
-use crate::read::{RangeReader, RangeRequest, RangeResponse};
+use crate::read::{MultiRangeResponse, RangeReader, RangeRequest, RangeResponse};
 use crate::store::{PublishFault, Repository};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,6 +101,32 @@ impl Engine {
 
     pub fn read_range(&self, object: ObjectId, offset: u64, length: u64) -> Result<RangeResponse> {
         RangeReader::new(&self.repository).read(object, RangeRequest::new(offset, length))
+    }
+
+    /// Reads several (possibly disjoint or overlapping) intervals of one
+    /// object in a single request.  The returned pack carries one ordered
+    /// segment result per request, deduplicated chunk evidence and a single
+    /// merged witness set.  Intervals must be in canonical ascending order.
+    pub fn read_ranges(
+        &self,
+        object: ObjectId,
+        requests: &[RangeRequest],
+    ) -> Result<MultiRangeResponse> {
+        RangeReader::new(&self.repository).read_ranges(object, requests)
+    }
+
+    /// Convenience form of [`Engine::read_ranges`] accepting `(offset, length)`
+    /// pairs.
+    pub fn read_multi_range(
+        &self,
+        object: ObjectId,
+        spans: &[(u64, u64)],
+    ) -> Result<MultiRangeResponse> {
+        let requests = spans
+            .iter()
+            .map(|(offset, length)| RangeRequest::new(*offset, *length))
+            .collect::<Vec<_>>();
+        self.read_ranges(object, &requests)
     }
 
     pub fn read_with_mirror(

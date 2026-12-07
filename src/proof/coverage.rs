@@ -166,6 +166,19 @@ impl RangeCoverage {
         Ok(frontier)
     }
 
+    /// Minimal frontier positions for the single contiguous chunk span this
+    /// coverage describes.  New multi-range packs use
+    /// [`sparse_frontier_positions`] over the union of every segment's span.
+    pub fn sparse_frontier(&self) -> Result<Vec<NodePosition>> {
+        let shape = TreeShape::new(self.leaf_count())?;
+        let chunks = self.chunk_range();
+        shape.validate_leaf_range(chunks.start, chunks.end)?;
+        let active: Vec<bool> = (0..shape.leaves())
+            .map(|index| chunks.contains(&index))
+            .collect();
+        sparse_frontier_positions(&shape, &active)
+    }
+
     pub fn extract_from_chunks<'a>(
         &self,
         chunks: impl IntoIterator<Item = &'a [u8]>,
@@ -219,6 +232,44 @@ impl RangeCoverage {
                 .ok_or_else(|| Error::invalid("joined coverage length overflow"))?,
         )
     }
+}
+
+/// Computes the minimal Merkle frontier for an arbitrary subset of leaves
+/// given as a boolean mask indexed by leaf position.  Unlike
+/// [`RangeCoverage::frontier_positions`], the active leaves may form several
+/// disconnected runs (the union of the chunk spans touched by several requested
+/// intervals).  For every tree pair whose two children differ in coverage the
+/// digest of the uncovered sibling is emitted exactly once; the returned
+/// positions are sorted and are precisely the witnesses a verifier needs to
+/// fold the supplied leaves to the root.
+pub fn sparse_frontier_positions(shape: &TreeShape, active: &[bool]) -> Result<Vec<NodePosition>> {
+    if active.is_empty() || active.len() as u64 != shape.leaves() {
+        return Err(Error::invalid(format!(
+            "active leaf mask has {} entries but shape has {} leaves",
+            active.len(),
+            shape.leaves()
+        )));
+    }
+    let mut covered = active.to_vec();
+    let mut frontier = Vec::new();
+    for level in 0..shape.height() {
+        let mut parents = Vec::with_capacity((covered.len() + 1) / 2);
+        let mut index = 0usize;
+        while index < covered.len() {
+            let left = covered[index];
+            let right_exists = index + 1 < covered.len();
+            let right = right_exists && covered[index + 1];
+            if right_exists && left != right {
+                let missing = if left { index + 1 } else { index };
+                frontier.push(NodePosition::new(level, missing as u64));
+            }
+            parents.push(left || right);
+            index += 2;
+        }
+        covered = parents;
+    }
+    frontier.sort();
+    Ok(frontier)
 }
 
 #[cfg(test)]

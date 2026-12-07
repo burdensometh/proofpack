@@ -1,6 +1,10 @@
-use proofpack::format::{decode_proof, encode_proof, FormatVersion, ObjectId};
-use proofpack::proof::{merge_adjacent, verify_range_proof};
-use proofpack::service::{AuditSummary, ObjectSummary, RangeSummary};
+use proofpack::format::{
+    decode_multi_range_proof, decode_proof, encode_multi_range_proof, encode_proof, FormatVersion,
+    ObjectId,
+};
+use proofpack::proof::{merge_adjacent, verify_multi_range_proof, verify_range_proof};
+use proofpack::read::RangeRequest;
+use proofpack::service::{AuditSummary, MultiRangeSummary, ObjectSummary, RangeSummary};
 use proofpack::{Engine, Error, Repository, Result};
 use std::env;
 use std::fs;
@@ -21,7 +25,9 @@ fn run(args: Vec<String>) -> Result<()> {
         "init" => command_init(&args[1..]),
         "publish" => command_publish(&args[1..]),
         "range" => command_range(&args[1..]),
+        "ranges" | "multi-range" | "pack" => command_ranges(&args[1..]),
         "verify" => command_verify(&args[1..]),
+        "verify-pack" | "verify-multi" => command_verify_pack(&args[1..]),
         "merge" => command_merge(&args[1..]),
         "audit" => command_audit(&args[1..]),
         "list" => command_list(&args[1..]),
@@ -96,6 +102,101 @@ fn command_range(args: &[String]) -> Result<()> {
         args[4],
         args[5]
     );
+    Ok(())
+}
+
+fn command_ranges(args: &[String]) -> Result<()> {
+    if !(4..=5).contains(&args.len()) {
+        return Err(Error::invalid(
+            "usage: proofpack ranges REPOSITORY OBJECT_ID SPEC PROOF_OUT [SEGMENTS_DIR]\n\
+             SPEC is a comma-separated list of OFFSET:LENGTH intervals in ascending order, \
+             e.g. 500:20,2000:100",
+        ));
+    }
+    let repository = Repository::open(&args[0])?;
+    let object: ObjectId = args[1].parse()?;
+    let requests = parse_range_spec(&args[2])?;
+    let response = Engine::new(repository).read_ranges(object, &requests)?;
+    response.verify()?;
+    let encoded = encode_multi_range_proof(&response.proof)?;
+    fs::write(&args[3], encoded).map_err(|source| Error::io(&args[3], source))?;
+    if let Some(directory) = args.get(4) {
+        write_segment_files(directory, &response.segments)?;
+    }
+    println!(
+        "{} proof={}",
+        MultiRangeSummary::from(&response).render(),
+        args[3]
+    );
+    for (index, segment) in response.segments.iter().enumerate() {
+        println!(
+            "segment={index} range=[{},{}) bytes={}",
+            segment.offset,
+            segment.offset + segment.length,
+            segment.bytes.len()
+        );
+    }
+    Ok(())
+}
+
+fn command_verify_pack(args: &[String]) -> Result<()> {
+    if !(1..=2).contains(&args.len()) {
+        return Err(Error::invalid(
+            "usage: proofpack verify-pack PROOF_FILE [SEGMENTS_DIR]",
+        ));
+    }
+    let bytes = fs::read(&args[0]).map_err(|source| Error::io(&args[0], source))?;
+    let proof = decode_multi_range_proof(&bytes)?;
+    let verified = verify_multi_range_proof(&proof)?;
+    if let Some(directory) = args.get(1) {
+        write_segment_files(directory, &verified.segments)?;
+    }
+    println!(
+        "object={} verified=true segments={} requested_bytes={} chunks={} witnesses={}",
+        verified.object,
+        verified.segments.len(),
+        proof.requested_bytes(),
+        proof.chunks.len(),
+        proof.witnesses.len()
+    );
+    for (index, segment) in verified.segments.iter().enumerate() {
+        println!(
+            "segment={index} range=[{},{}) bytes={}",
+            segment.offset,
+            segment.offset + segment.length,
+            segment.bytes.len()
+        );
+    }
+    Ok(())
+}
+
+fn parse_range_spec(spec: &str) -> Result<Vec<RangeRequest>> {
+    let mut requests = Vec::new();
+    for item in spec.split(',') {
+        let item = item.trim();
+        let (offset_text, length_text) = item.split_once(':').ok_or_else(|| {
+            Error::invalid(format!("range spec item {item:?} must be OFFSET:LENGTH"))
+        })?;
+        requests.push(RangeRequest::new(
+            parse(offset_text.trim(), "offset")?,
+            parse(length_text.trim(), "length")?,
+        ));
+    }
+    if requests.is_empty() {
+        return Err(Error::invalid(
+            "range spec must contain at least one OFFSET:LENGTH interval",
+        ));
+    }
+    Ok(requests)
+}
+
+fn write_segment_files(directory: &str, segments: &[proofpack::proof::RangeSegment]) -> Result<()> {
+    fs::create_dir_all(directory).map_err(|source| Error::io(directory, source))?;
+    for (index, segment) in segments.iter().enumerate() {
+        let path = PathBuf::from(directory).join(format!("segment-{index:04}.bin"));
+        fs::write(&path, &segment.bytes)
+            .map_err(|source| Error::io(&path.display().to_string(), source))?;
+    }
     Ok(())
 }
 
@@ -267,6 +368,6 @@ fn default_request_id(path: &str, bytes: &[u8]) -> String {
 
 fn usage<T>() -> Result<T> {
     Err(Error::invalid(
-        "commands: init, publish, range, verify, merge, audit, list, demo; run `proofpack help` for this summary",
+        "commands: init, publish, range, ranges (multi-range pack), verify, verify-pack, merge, audit, list, demo; run `proofpack help` for this summary",
     ))
 }

@@ -15,9 +15,17 @@ pub mod tree;
 
 pub use digest::Digest;
 pub use error::{Error, ErrorKind, Result};
-pub use format::{ChunkRecord, FormatVersion, Manifest, ObjectId, ProofEnvelope};
+pub use format::{
+    decode_multi_range_proof, encode_multi_range_proof, ChunkRecord, FormatVersion, Manifest,
+    MultiRangeEnvelope, ObjectId, ProofEnvelope,
+};
 pub use mirror::{AuditIssue, AuditIssueKind, AuditReport, Auditor};
-pub use proof::{ChunkEvidence, RangeProof, VerifiedRange, Witness};
-pub use read::{RangeReader, RangeRequest, RangeResponse};
-pub use service::{Engine, PublishReceipt};
+pub use proof::{
+    build_multi_range, build_multi_range_proof, build_range_pack, merge_range_proofs,
+    verify_multi_range, verify_multi_range_proof, verify_range_pack, ChunkEvidence, MultiRange,
+    MultiRangeProof, RangePack, RangeProof, RangeSegment, VerifiedMultiRange, VerifiedRange,
+    Witness,
+};
+pub use read::{MultiRangeResponse, RangeReader, RangeRequest, RangeResponse};
+pub use service::{Engine, MultiRangeSummary, PublishReceipt};
 pub use store::Repository;

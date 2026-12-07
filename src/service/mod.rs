@@ -2,4 +2,4 @@ mod engine;
 mod ops;
 
 pub use engine::{Engine, PublishReceipt, ReadSource, SourcedRangeResponse};
-pub use ops::{AuditSummary, ObjectSummary, RangeSummary};
+pub use ops::{AuditSummary, MultiRangeSummary, ObjectSummary, RangeSummary};

@@ -35,7 +35,7 @@ impl RangeResponse {
 }
 
 pub struct RangeReader<'a> {
-    repository: &'a Repository,
+    pub(crate) repository: &'a Repository,
 }
 
 impl<'a> RangeReader<'a> {

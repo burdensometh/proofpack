@@ -161,7 +161,7 @@ fn take_witness(
     })
 }
 
-fn expected_chunk_len(
+pub(super) fn expected_chunk_len(
     object_len: u64,
     chunk_size: u32,
     leaf_count: u64,
