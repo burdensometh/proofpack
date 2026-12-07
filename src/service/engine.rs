@@ -15,6 +15,18 @@ pub struct PublishReceipt {
     pub already_published: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpgradeReceipt {
+    pub request_id: String,
+    pub source: ObjectId,
+    pub object: ObjectId,
+    pub object_len: u64,
+    pub chunks: u64,
+    pub chunks_written: usize,
+    pub chunks_reused: usize,
+    pub already_published: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadSource {
     Primary,
@@ -99,8 +111,92 @@ impl Engine {
         })
     }
 
-    pub fn read_range(&self, object: ObjectId, offset: u64, length: u64) -> Result<RangeResponse> {
-        RangeReader::new(&self.repository).read(object, RangeRequest::new(offset, length))
+    /// Re-identifies existing published bytes under a new format version.
+    ///
+    /// The source manifest and its receipt are never rewritten.  Every source
+    /// chunk is re-read and verified against the source manifest, then
+    /// republished under the destination version using the same
+    /// content-addressed bytes; only the positional leaf and tree digests are
+    /// rebuilt.  The destination identity is bound to its own request id, so a
+    /// v1 object and its v2 upgrade neither share a manifest path nor a
+    /// receipt.
+    pub fn upgrade(
+        &self,
+        request_id: &str,
+        source: ObjectId,
+        target_version: FormatVersion,
+    ) -> Result<UpgradeReceipt> {
+        self.upgrade_with_fault(request_id, source, target_version, PublishFault::None)
+    }
+
+    pub fn upgrade_with_fault(
+        &self,
+        request_id: &str,
+        source: ObjectId,
+        target_version: FormatVersion,
+        fault: PublishFault,
+    ) -> Result<UpgradeReceipt> {
+        if request_id.is_empty() {
+            return Err(Error::invalid("request id cannot be empty"));
+        }
+        let source_manifest = self.repository.load_manifest(source)?;
+        if source_manifest.version != source.version {
+            return Err(Error::new(
+                ErrorKind::CorruptManifest,
+                format!(
+                    "source object {} declares version {}, directory says {}",
+                    source, source_manifest.version, source.version
+                ),
+            ));
+        }
+        let chunks = self.repository.read_all_chunks(&source_manifest)?;
+        let manifest =
+            Manifest::from_chunks(target_version, source_manifest.chunk_size, &chunks)?;
+        let target = manifest.id();
+        if target == source {
+            return Err(Error::invalid(
+                "upgrade would produce the same object identity as the source",
+            ));
+        }
+        if let Some(existing) = self.repository.read_receipt(request_id)? {
+            if existing != target {
+                return Err(Error::new(
+                    ErrorKind::AlreadyExists,
+                    format!(
+                        "request id {request_id:?} is bound to {existing}, not {}",
+                        target
+                    ),
+                ));
+            }
+            let existing_manifest = self.repository.load_manifest(existing)?;
+            return Ok(UpgradeReceipt {
+                request_id: request_id.into(),
+                source,
+                object: existing,
+                object_len: existing_manifest.object_len,
+                chunks: existing_manifest.chunk_count(),
+                chunks_written: 0,
+                chunks_reused: existing_manifest.chunks.len(),
+                already_published: true,
+            });
+        }
+        let outcome = self
+            .repository
+            .publish_with_fault(&manifest, &chunks, fault)?;
+        self.repository.write_receipt(request_id, target)?;
+        Ok(UpgradeReceipt {
+            request_id: request_id.into(),
+            source,
+            object: target,
+            object_len: manifest.object_len,
+            chunks: manifest.chunk_count(),
+            chunks_written: outcome.chunks_written,
+            chunks_reused: outcome.chunks_reused,
+            already_published: outcome.already_published,
+        })
+    }
+
+    pub fn read_range(&self, object: ObjectId, offset: u64, length: u64) -> Result<RangeResponse> {        RangeReader::new(&self.repository).read(object, RangeRequest::new(offset, length))
     }
 
     pub fn read_with_mirror(

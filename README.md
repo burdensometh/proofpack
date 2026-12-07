@@ -40,6 +40,14 @@ proofpack audit /tmp/primary /tmp/mirror OBJECT_ID
 
 The audit reports missing manifests, malformed manifests, missing chunk files, corrupt chunk bytes and rebuilt-root disagreement separately. It does not repair the replica or hide a primary failure behind a mirror read; the optional fallback API labels the actual source and verifies the returned proof before success.
 
+To re-identify already-published bytes under a new format version:
+
+```sh
+proofpack upgrade /tmp/proofpack-repo V1_OBJECT_ID v2 upgrade-001
+```
+
+`upgrade` never rewrites the source manifest or its receipt. It re-reads and verifies every source chunk, then republishes the same content-addressed bytes under the destination version, rebuilding only the positional leaf and tree digests. Because chunks are shared by content digest, a healthy upgrade reports `written=0` and `reused=` the full chunk count. A request id on the destination is bound to the new full identity, and the source and destination live at separate object paths and receipts, so neither can impersonate the other. An interrupted attempt leaves at most unpublished chunks and no visible manifest; a later retry yields the same immutable destination identity. After the upgrade both identities read identical bytes, and each proof verifies only under its own version's tree rule (`v1` passes an odd tail through unchanged; `v2` wraps it in an explicit unary-node domain).
+
 ## Durable layout
 
 - `chunks/xx/<digest>.chunk` contains immutable content-addressed bytes.

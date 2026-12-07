@@ -19,5 +19,5 @@ pub use format::{ChunkRecord, FormatVersion, Manifest, ObjectId, ProofEnvelope};
 pub use mirror::{AuditIssue, AuditIssueKind, AuditReport, Auditor};
 pub use proof::{ChunkEvidence, RangeProof, VerifiedRange, Witness};
 pub use read::{RangeReader, RangeRequest, RangeResponse};
-pub use service::{Engine, PublishReceipt};
+pub use service::{Engine, PublishReceipt, UpgradeReceipt};
 pub use store::Repository;

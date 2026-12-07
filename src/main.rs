@@ -1,4 +1,6 @@
-use proofpack::format::{decode_proof, encode_proof, FormatVersion, ObjectId};
+use proofpack::format::{
+    decode_proof, encode_proof, FormatVersion, ObjectId, DEFAULT_CHUNK_SIZE,
+};
 use proofpack::proof::{merge_adjacent, verify_range_proof};
 use proofpack::service::{AuditSummary, ObjectSummary, RangeSummary};
 use proofpack::{Engine, Error, Repository, Result};
@@ -20,6 +22,7 @@ fn run(args: Vec<String>) -> Result<()> {
     match command {
         "init" => command_init(&args[1..]),
         "publish" => command_publish(&args[1..]),
+        "upgrade" => command_upgrade(&args[1..]),
         "range" => command_range(&args[1..]),
         "verify" => command_verify(&args[1..]),
         "merge" => command_merge(&args[1..]),
@@ -54,7 +57,7 @@ fn command_publish(args: &[String]) -> Result<()> {
     let chunk_size = if let Some(value) = args.get(2) {
         parse(value, "chunk size")?
     } else {
-        64 * 1024
+        DEFAULT_CHUNK_SIZE
     };
     let version = match args.get(3).map(String::as_str).unwrap_or("v2") {
         "v1" | "1" => FormatVersion::V1,
@@ -70,6 +73,33 @@ fn command_publish(args: &[String]) -> Result<()> {
     println!(
         "request_id={} {}",
         receipt.request_id,
+        ObjectSummary::from(&receipt).render()
+    );
+    Ok(())
+}
+
+fn command_upgrade(args: &[String]) -> Result<()> {
+    if !(3..=4).contains(&args.len()) {
+        return Err(Error::invalid(
+            "usage: proofpack upgrade REPOSITORY SOURCE_OBJECT_ID [v1|v2] [REQUEST_ID]",
+        ));
+    }
+    let repository = Repository::open(&args[0])?;
+    let source: ObjectId = args[1].parse()?;
+    let version = match args.get(2).map(String::as_str).unwrap_or("v2") {
+        "v1" | "1" => FormatVersion::V1,
+        "v2" | "2" => FormatVersion::V2,
+        value => return Err(Error::invalid(format!("unknown format version {value:?}"))),
+    };
+    let request_id = args
+        .get(3)
+        .cloned()
+        .unwrap_or_else(|| default_upgrade_request_id(source, version));
+    let receipt = Engine::new(repository).upgrade(&request_id, source, version)?;
+    println!(
+        "request_id={} source={} {}",
+        receipt.request_id,
+        receipt.source,
         ObjectSummary::from(&receipt).render()
     );
     Ok(())
@@ -265,8 +295,12 @@ fn default_request_id(path: &str, bytes: &[u8]) -> String {
     format!("publish-{name}-{}", &digest[..16])
 }
 
+fn default_upgrade_request_id(source: ObjectId, version: FormatVersion) -> String {
+    format!("upgrade-{}-to-v{}", source, version.number())
+}
+
 fn usage<T>() -> Result<T> {
     Err(Error::invalid(
-        "commands: init, publish, range, verify, merge, audit, list, demo; run `proofpack help` for this summary",
+        "commands: init, publish, upgrade, range, verify, merge, audit, list, demo; run `proofpack help` for this summary",
     ))
 }

@@ -1,7 +1,7 @@
 use crate::format::ObjectId;
 use crate::mirror::{AuditIssueKind, AuditReport};
 use crate::read::RangeResponse;
-use crate::service::PublishReceipt;
+use crate::service::{PublishReceipt, UpgradeReceipt};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,6 +16,19 @@ pub struct ObjectSummary {
 
 impl From<&PublishReceipt> for ObjectSummary {
     fn from(receipt: &PublishReceipt) -> Self {
+        Self {
+            object: receipt.object,
+            object_len: receipt.object_len,
+            chunks: receipt.chunks,
+            written: receipt.chunks_written,
+            reused: receipt.chunks_reused,
+            idempotent: receipt.already_published,
+        }
+    }
+}
+
+impl From<&UpgradeReceipt> for ObjectSummary {
+    fn from(receipt: &UpgradeReceipt) -> Self {
         Self {
             object: receipt.object,
             object_len: receipt.object_len,
