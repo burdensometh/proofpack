@@ -1,3 +1,4 @@
+use super::session::RangeReadSession;
 use super::{RangePlan, RangeRequest};
 use crate::error::{Error, Result};
 use crate::format::{Manifest, ObjectId};
@@ -46,6 +47,18 @@ impl<'a> RangeReader<'a> {
     pub fn read(&self, object: ObjectId, request: RangeRequest) -> Result<RangeResponse> {
         let manifest = self.repository.load_manifest(object)?;
         self.read_manifest(&manifest, request)
+    }
+
+    /// Opens a resumable, receipt-backed read session for `request_id`.  A prior
+    /// receipt under the same name is validated against this exact object identity
+    /// and interval and the session continues from its recorded frontier.
+    pub fn open_named_session(
+        &self,
+        request_id: &str,
+        object: ObjectId,
+        request: RangeRequest,
+    ) -> Result<RangeReadSession<'a>> {
+        RangeReadSession::open(self.repository, request_id, object, request)
     }
 
     pub fn read_manifest(

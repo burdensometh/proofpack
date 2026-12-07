@@ -1,7 +1,7 @@
 use crate::error::{Error, ErrorKind, Result};
 use crate::format::{FormatVersion, Manifest, ObjectId};
 use crate::mirror::{AuditReport, Auditor};
-use crate::read::{RangeReader, RangeRequest, RangeResponse};
+use crate::read::{RangeReader, RangeRequest, RangeResponse, ReadFault, ReadReceipt};
 use crate::store::{PublishFault, Repository};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,6 +101,114 @@ impl Engine {
 
     pub fn read_range(&self, object: ObjectId, offset: u64, length: u64) -> Result<RangeResponse> {
         RangeReader::new(&self.repository).read(object, RangeRequest::new(offset, length))
+    }
+
+    /// Reads a named range with an independent, resumable receipt.  A same-name
+    /// retry must bind the same full object identity and request interval; the
+    /// session continues from the receipt's last complete byte frontier and the
+    /// returned response is the fully verified range.
+    pub fn read_named_range(
+        &self,
+        request_id: &str,
+        object: ObjectId,
+        offset: u64,
+        length: u64,
+    ) -> Result<RangeResponse> {
+        self.read_named_range_request(request_id, object, RangeRequest::new(offset, length))
+    }
+
+    /// Request-struct variant of [`Engine::read_named_range`].
+    pub fn read_named_range_request(
+        &self,
+        request_id: &str,
+        object: ObjectId,
+        request: RangeRequest,
+    ) -> Result<RangeResponse> {
+        self.read_named_range_with_fault_request(request_id, object, request, ReadFault::None)
+    }
+
+    /// Fault-seam variant of [`Engine::read_named_range`].  An injected interruption
+    /// returns [`crate::ErrorKind::ReadInterrupted`] after persisting the last
+    /// complete frontier; the receipt remains resumable under the same name.
+    pub fn read_named_range_with_fault(
+        &self,
+        request_id: &str,
+        object: ObjectId,
+        offset: u64,
+        length: u64,
+        fault: ReadFault,
+    ) -> Result<RangeResponse> {
+        self.read_named_range_with_fault_request(
+            request_id,
+            object,
+            RangeRequest::new(offset, length),
+            fault,
+        )
+    }
+
+    /// Core named-read driver used by all convenience signatures.
+    pub fn read_named_range_with_fault_request(
+        &self,
+        request_id: &str,
+        object: ObjectId,
+        request: RangeRequest,
+        fault: ReadFault,
+    ) -> Result<RangeResponse> {
+        let reader = RangeReader::new(&self.repository);
+        let mut session = reader
+            .open_named_session(request_id, object, request)?
+            .with_fault(fault);
+        while let Some(block) = session.next_block()? {
+            // Blocks are delivered through the session stream; the final response
+            // below is the canonical, independently verified full-range result.
+            let _ = block;
+        }
+        session.complete()
+    }
+
+    /// Alias emphasizing the retry/continuation flow.
+    pub fn resume_named_range(
+        &self,
+        request_id: &str,
+        object: ObjectId,
+        offset: u64,
+        length: u64,
+    ) -> Result<RangeResponse> {
+        self.read_named_range(request_id, object, offset, length)
+    }
+
+    /// Reads the current receipt for a named range read, if any.
+    pub fn read_read_receipt(&self, request_id: &str) -> Result<Option<ReadReceipt>> {
+        self.repository.read_read_receipt(request_id)
+    }
+
+    /// Alias spelling of [`Engine::read_named_range`] for callers that name the
+    /// receipted read after the existing `read_range` flow.
+    pub fn read_range_with_receipt(
+        &self,
+        request_id: &str,
+        object: ObjectId,
+        offset: u64,
+        length: u64,
+    ) -> Result<RangeResponse> {
+        self.read_named_range(request_id, object, offset, length)
+    }
+
+    /// Fault-seam alias of [`Engine::read_named_range_with_fault`].
+    pub fn read_range_with_receipt_and_fault(
+        &self,
+        request_id: &str,
+        object: ObjectId,
+        offset: u64,
+        length: u64,
+        fault: ReadFault,
+    ) -> Result<RangeResponse> {
+        self.read_named_range_with_fault(request_id, object, offset, length, fault)
+    }
+
+    /// Loads a named-read receipt through the engine's repository.
+    pub fn load_read_receipt(&self, request_id: &str) -> Result<Option<ReadReceipt>> {
+        self.repository.load_read_receipt(request_id)
     }
 
     pub fn read_with_mirror(

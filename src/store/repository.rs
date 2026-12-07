@@ -2,6 +2,7 @@ use super::{Layout, PublishFault, PublishOutcome};
 use crate::digest::Digest;
 use crate::error::{Error, ErrorKind, IoResultExt, Result};
 use crate::format::{decode_manifest, encode_manifest, Manifest, ObjectId};
+use crate::read::ReadReceipt;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -22,6 +23,7 @@ impl Repository {
         fs::create_dir_all(layout.objects_dir()).at(layout.objects_dir())?;
         fs::create_dir_all(layout.staging_dir()).at(layout.staging_dir())?;
         fs::create_dir_all(layout.receipts_dir()).at(layout.receipts_dir())?;
+        fs::create_dir_all(layout.read_receipts_dir()).at(layout.read_receipts_dir())?;
         let marker = layout.root().join("PROOFPACK_REPOSITORY");
         if !marker.exists() {
             atomic_write(&marker, b"proofpack repository v1\n")?;
@@ -54,6 +56,7 @@ impl Repository {
             layout.objects_dir(),
             layout.staging_dir(),
             layout.receipts_dir(),
+            layout.read_receipts_dir(),
         ] {
             if !directory.is_dir() {
                 return Err(Error::at(
@@ -382,6 +385,53 @@ impl Repository {
             ));
         }
         Ok(Some(object_text.parse()?))
+    }
+
+    /// Atomically stores an independent named-read receipt.  The receipt is fully
+    /// validated and checksummed before writing; identical payloads are a no-op.
+    pub fn write_read_receipt(&self, receipt: &ReadReceipt) -> Result<()> {
+        let payload = receipt.encode()?;
+        let path = self.layout.read_receipt_path(&receipt.request_id);
+        if path.exists() {
+            let existing = fs::read(&path).at(&path)?;
+            if existing == payload {
+                return Ok(());
+            }
+        }
+        atomic_write(&path, &payload)
+    }
+
+    /// Loads a named-read receipt, verifying its envelope checksum and internal
+    /// prefix consistency.  Returns `Ok(None)` when no such receipt exists.
+    pub fn read_read_receipt(&self, request_id: &str) -> Result<Option<ReadReceipt>> {
+        self.read_read_receipt_inner(request_id)
+    }
+
+    /// Alias for [`Repository::read_read_receipt`] emphasizing loading.
+    pub fn load_read_receipt(&self, request_id: &str) -> Result<Option<ReadReceipt>> {
+        self.read_read_receipt_inner(request_id)
+    }
+
+    fn read_read_receipt_inner(&self, request_id: &str) -> Result<Option<ReadReceipt>> {
+        let path = self.layout.read_receipt_path(request_id);
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(source) => return Err(Error::io(path, source)),
+        };
+        let receipt = ReadReceipt::decode(&bytes)
+            .map_err(|error| error.context(format!("read receipt {}", path.display())))?;
+        if receipt.request_id != request_id {
+            return Err(Error::at(
+                ErrorKind::InvalidFormat,
+                &path,
+                format!(
+                    "read receipt key {request_id:?} does not match embedded request id {:?}",
+                    receipt.request_id
+                ),
+            ));
+        }
+        Ok(Some(receipt))
     }
 }
 

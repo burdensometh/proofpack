@@ -44,48 +44,11 @@ pub struct RangePlan {
 
 impl RangePlan {
     pub fn for_manifest(manifest: &Manifest, request: RangeRequest) -> Result<Self> {
-        if request.length == 0 {
-            return Err(Error::invalid("range length must be greater than zero"));
-        }
-        let end = request.end()?;
-        if request.offset >= manifest.object_len || end > manifest.object_len {
-            return Err(Error::invalid(format!(
-                "range [{},{end}) is outside object length {}",
-                request.offset, manifest.object_len
-            )));
-        }
-        let chunk_size = manifest.chunk_size as u64;
-        let first = request.offset / chunk_size;
-        let last = (end - 1) / chunk_size;
-        let mut chunks = Vec::with_capacity((last - first + 1) as usize);
-        for index in first..=last {
-            let record = manifest
-                .chunks
-                .get(index as usize)
-                .ok_or_else(|| Error::invalid(format!("manifest lacks planned chunk {index}")))?;
-            let chunk_origin = index * chunk_size;
-            let start = request
-                .offset
-                .saturating_sub(chunk_origin)
-                .min(record.byte_len as u64) as u32;
-            let local_end = end.saturating_sub(chunk_origin).min(record.byte_len as u64) as u32;
-            if start >= local_end {
-                return Err(Error::invalid(format!(
-                    "range plan produced empty slice for chunk {index}"
-                )));
-            }
-            chunks.push(ChunkSlice {
-                index,
-                start,
-                end: local_end,
-            });
-        }
-        let planned: u64 = chunks.iter().map(|slice| slice.len() as u64).sum();
-        if planned != request.length {
-            return Err(Error::invalid(format!(
-                "range plan covers {planned} bytes, expected {}",
-                request.length
-            )));
+        let chunks = plan_slices(manifest.object_len, manifest.chunk_size, request)?;
+        for slice in &chunks {
+            manifest.chunks.get(slice.index as usize).ok_or_else(|| {
+                Error::invalid(format!("manifest lacks planned chunk {}", slice.index))
+            })?;
         }
         Ok(Self { request, chunks })
     }
@@ -104,6 +67,60 @@ impl RangePlan {
             .index
             + 1
     }
+}
+
+/// Computes the canonical positional slices for a request using only the object
+/// geometry (length and fixed chunk size).  The manifest-backed [`RangePlan`] uses
+/// the same arithmetic so receipt progress can be validated without a manifest.
+pub(crate) fn plan_slices(
+    object_len: u64,
+    chunk_size: u32,
+    request: RangeRequest,
+) -> Result<Vec<ChunkSlice>> {
+    if request.length == 0 {
+        return Err(Error::invalid("range length must be greater than zero"));
+    }
+    let end = request.end()?;
+    if request.offset >= object_len || end > object_len {
+        return Err(Error::invalid(format!(
+            "range [{},{end}) is outside object length {object_len}",
+            request.offset
+        )));
+    }
+    let chunk_size = chunk_size as u64;
+    let first = request.offset / chunk_size;
+    let last = (end - 1) / chunk_size;
+    let object_last = (object_len - 1) / chunk_size;
+    let mut chunks = Vec::with_capacity((last - first + 1) as usize);
+    for index in first..=last {
+        let chunk_origin = index * chunk_size;
+        // Every chunk except the object's final tail is exactly chunk_size bytes.
+        let chunk_len = if index == object_last {
+            object_len - chunk_origin
+        } else {
+            chunk_size
+        };
+        let start = request.offset.saturating_sub(chunk_origin).min(chunk_len) as u32;
+        let local_end = end.saturating_sub(chunk_origin).min(chunk_len) as u32;
+        if start >= local_end {
+            return Err(Error::invalid(format!(
+                "range plan produced empty slice for chunk {index}"
+            )));
+        }
+        chunks.push(ChunkSlice {
+            index,
+            start,
+            end: local_end,
+        });
+    }
+    let planned: u64 = chunks.iter().map(|slice| slice.len() as u64).sum();
+    if planned != request.length {
+        return Err(Error::invalid(format!(
+            "range plan covers {planned} bytes, expected {}",
+            request.length
+        )));
+    }
+    Ok(chunks)
 }
 
 #[cfg(test)]

@@ -32,6 +32,10 @@ impl Layout {
         self.root.join("receipts")
     }
 
+    pub fn read_receipts_dir(&self) -> PathBuf {
+        self.root.join("read-receipts")
+    }
+
     pub fn chunk_path(&self, digest: Digest) -> PathBuf {
         let hex = digest.to_hex();
         self.chunks_dir()
@@ -50,6 +54,11 @@ impl Layout {
     pub fn receipt_path(&self, request_id: &str) -> PathBuf {
         self.receipts_dir()
             .join(format!("{}.receipt", sanitize_request_id(request_id)))
+    }
+
+    pub fn read_receipt_path(&self, request_id: &str) -> PathBuf {
+        self.read_receipts_dir()
+            .join(format!("{}.readreceipt", sanitize_request_id(request_id)))
     }
 }
 

@@ -1,6 +1,6 @@
 use proofpack::format::{decode_proof, encode_proof, FormatVersion, ObjectId};
 use proofpack::proof::{merge_adjacent, verify_range_proof};
-use proofpack::service::{AuditSummary, ObjectSummary, RangeSummary};
+use proofpack::service::{AuditSummary, ObjectSummary, RangeSummary, ReadReceiptSummary};
 use proofpack::{Engine, Error, Repository, Result};
 use std::env;
 use std::fs;
@@ -21,6 +21,8 @@ fn run(args: Vec<String>) -> Result<()> {
         "init" => command_init(&args[1..]),
         "publish" => command_publish(&args[1..]),
         "range" => command_range(&args[1..]),
+        "range-resume" => command_range_resume(&args[1..]),
+        "read-receipt" => command_read_receipt(&args[1..]),
         "verify" => command_verify(&args[1..]),
         "merge" => command_merge(&args[1..]),
         "audit" => command_audit(&args[1..]),
@@ -96,6 +98,49 @@ fn command_range(args: &[String]) -> Result<()> {
         args[4],
         args[5]
     );
+    Ok(())
+}
+
+fn command_range_resume(args: &[String]) -> Result<()> {
+    if args.len() != 7 {
+        return Err(Error::invalid(
+            "usage: proofpack range-resume REPOSITORY OBJECT_ID OFFSET LENGTH REQUEST_ID DATA_OUT PROOF_OUT",
+        ));
+    }
+    let repository = Repository::open(&args[0])?;
+    let object: ObjectId = args[1].parse()?;
+    let offset = parse(&args[2], "offset")?;
+    let length = parse(&args[3], "length")?;
+    let request_id = args[4].clone();
+    let engine = Engine::new(repository);
+    let response = engine.read_named_range(&request_id, object, offset, length)?;
+    response.verify()?;
+    fs::write(&args[5], &response.bytes).map_err(|source| Error::io(&args[5], source))?;
+    let encoded = encode_proof(&response.proof)?;
+    fs::write(&args[6], encoded).map_err(|source| Error::io(&args[6], source))?;
+    println!(
+        "{} data={} proof={}",
+        RangeSummary::from(&response).render(),
+        args[5],
+        args[6]
+    );
+    if let Some(receipt) = engine.read_read_receipt(&request_id)? {
+        println!("{}", ReadReceiptSummary::from(&receipt).render());
+    }
+    Ok(())
+}
+
+fn command_read_receipt(args: &[String]) -> Result<()> {
+    if args.len() != 2 {
+        return Err(Error::invalid(
+            "usage: proofpack read-receipt REPOSITORY REQUEST_ID",
+        ));
+    }
+    let repository = Repository::open(&args[0])?;
+    match repository.read_read_receipt(&args[1])? {
+        Some(receipt) => println!("{}", ReadReceiptSummary::from(&receipt).render()),
+        None => println!("request_id={} receipt=none", args[1]),
+    }
     Ok(())
 }
 
@@ -267,6 +312,6 @@ fn default_request_id(path: &str, bytes: &[u8]) -> String {
 
 fn usage<T>() -> Result<T> {
     Err(Error::invalid(
-        "commands: init, publish, range, verify, merge, audit, list, demo; run `proofpack help` for this summary",
+        "commands: init, publish, range, range-resume, read-receipt, verify, merge, audit, list, demo; run `proofpack help` for this summary",
     ))
 }

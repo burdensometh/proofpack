@@ -1,6 +1,6 @@
 use crate::format::ObjectId;
 use crate::mirror::{AuditIssueKind, AuditReport};
-use crate::read::RangeResponse;
+use crate::read::{RangeResponse, ReadReceipt};
 use crate::service::PublishReceipt;
 use std::collections::BTreeMap;
 
@@ -106,6 +106,49 @@ impl AuditSummary {
         format!(
             "object={} healthy={} chunks={}/{} issues={}",
             self.object, self.healthy, self.verified, self.expected, issues
+        )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadReceiptSummary {
+    pub request_id: String,
+    pub object: ObjectId,
+    pub offset: u64,
+    pub length: u64,
+    pub status: String,
+    pub frontier_end: u64,
+    pub verified_bytes: u64,
+    pub completed_blocks: usize,
+}
+
+impl From<&ReadReceipt> for ReadReceiptSummary {
+    fn from(receipt: &ReadReceipt) -> Self {
+        Self {
+            request_id: receipt.request_id.clone(),
+            object: receipt.object,
+            offset: receipt.offset,
+            length: receipt.length,
+            status: receipt.status.as_str().to_owned(),
+            frontier_end: receipt.frontier_end,
+            verified_bytes: receipt.verified_bytes(),
+            completed_blocks: receipt.completed_blocks(),
+        }
+    }
+}
+
+impl ReadReceiptSummary {
+    pub fn render(&self) -> String {
+        format!(
+            "read_request={} object={} range=[{},{}) status={} frontier={} verified_bytes={} blocks={}",
+            self.request_id,
+            self.object,
+            self.offset,
+            self.offset + self.length,
+            self.status,
+            self.frontier_end,
+            self.verified_bytes,
+            self.completed_blocks
         )
     }
 }
